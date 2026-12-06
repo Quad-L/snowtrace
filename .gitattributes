@@ -1,0 +1,5 @@
+# テキストファイルの改行コードを LF に統一する（Windows / Mac で差分が出ないようにする）
+* text=auto eol=lf
+
+# 画像はテキストとして扱わない
+*.png binary

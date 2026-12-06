@@ -1,0 +1,11 @@
+# パスワードなどの秘密の設定（公開リポジトリなので絶対にコミットしない）
+.env
+*.local
+
+# エディタ・OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ビルドの道具（Maven / Gradle、npm など）が決まったら、その出力先をここに追記する
