@@ -17,7 +17,7 @@
 | サーバー | Java + Spring Boot |
 | DB | PostgreSQL |
 
-細かいこと（Java の版、Maven か Gradle か、など）は基本設計で決める。
+細かいこと（Java 25、Maven、JdbcClient、Flyway、画面はビルドの道具なし、公開は Cloud Run + Neon など）は `docs/02_basic_design.md` の 1章と 5章にある。
 
 ## 文書
 
@@ -25,6 +25,7 @@
 |---|---|
 | `docs/00_story.md` | お話の芯（物語の骨組み） |
 | `docs/01_requirements.md` | 要件定義 |
+| `docs/02_basic_design.md` | 基本設計 |
 
 これ以降も、基本設計、詳細設計、システムテスト、改修の手順を `docs/` に番号順で置く。
 
