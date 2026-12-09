@@ -8,4 +8,6 @@
 .DS_Store
 Thumbs.db
 
-# ビルドの道具（Maven / Gradle、npm など）が決まったら、その出力先をここに追記する
+# Maven の出力先と、ラッパーが自動で取ってくるファイル
+target/
+.mvn/wrapper/maven-wrapper.jar
