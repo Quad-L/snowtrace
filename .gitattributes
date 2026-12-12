@@ -1,5 +1,8 @@
 # テキストファイルの改行コードを LF に統一する（Windows / Mac で差分が出ないようにする）
 * text=auto eol=lf
 
+# Windows のバッチファイル（mvnw.cmd など）は CRLF にする（LF だと動かないことがある）
+*.cmd text eol=crlf
+
 # 画像はテキストとして扱わない
 *.png binary
