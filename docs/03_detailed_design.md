@@ -176,7 +176,7 @@ public final class PrioritySelector {
 | 1 | `FlagOn("a")`: フラグ `a` が立っている / 立っていない | true / false |
 | 2 | `FlagOff("a")`: フラグ `a` が立っている / 立っていない | false / true |
 | 3 | `GenderIs(MALE)`: 男子 / 女子 | true / false |
-| 4 | `LoopIs(2)`: 2 周目 / 1 周目 | true / false |
+| 4 | `LoopIs(2)`: 2 周目 / 1 周目 / 3 周目 | true / false / false |
 | 5 | `fromDb` で 4 種類がそれぞれ正しい record になる | `FlagOn("a")` など |
 | 6 | `fromDb("flag_onn", "a")`（知らない種類） | `IllegalArgumentException` |
 | 7 | `fromDb("flag_on", "")`（値が空） | `IllegalArgumentException` |
