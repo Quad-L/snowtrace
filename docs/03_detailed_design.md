@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | 1 | 条件の判定 | 条件の組が、プレイヤーの状態で成り立つかを判定する。優先順位で 1 つを選ぶ | F-18 | 1 |
 | 2 | 表の作りと物語のデータ | 本番の表と、最初は小さな物語のデータ。スパイクを片付ける | F-22, F-24 | 2 |
-| 3 | 物語のデータの読み込み | 起動時に物語のデータをメモリに読み込む | F-22 | |
+| 3 | 物語のデータの読み込み | 起動時に物語のデータをメモリに読み込む | F-22 | 3 |
 | 4 | プレイヤーの API | 「はじめから」「つづきから」、Cookie、名前のチェック | F-01〜F-06 | |
 | 5 | 場面と話す・移る API | 「今の場面」、`talk`、`move` | F-09, F-10, F-15〜F-19 | |
 | 6 | 画面 | タイトル、設定、マップ、歩く、会話の枠など（いくつかに分ける） | F-07〜F-21 | |
@@ -417,3 +417,193 @@ No. 1〜4 は、違反している行を探す SQL を流し、結果が 0 件�
 - プレイヤーのデータに、物語にない値（場所やフラグ）が入っていないかの確かめ（モジュール 4。プレイヤーのデータを書く API と一緒に作る）
 - `call_name` にない人の呼び方の決まり（モジュール 5）
 - 地形のファイル、絵のファイルがそろっているかの確かめ（モジュール 6）
+
+## 3. 物語のデータの読み込み
+
+アプリの起動時に、物語の表 12 個をすべて読み、Java のオブジェクトにしてメモリに持つ（基本設計 2.6）。
+API（モジュール 4・5）は、物語について DB に問い合わせず、ここで作ったオブジェクトを使う。
+
+### 3.1 パッケージ
+
+`io.github.quadl.snowtrace.story`
+
+物語のデータの形（record）と、それを読み込む仕組みを、1 つのパッケージにまとめる。モジュール 2 のテスト（`StorySchemaTest` など）と同じパッケージになる。
+
+### 3.2 クラスの一覧
+
+| クラス | 種類 | 役割 | 元の表 |
+|---|---|---|---|
+| `Location` | record | 場所 | `location` |
+| `Position` | record | マスの位置（`x`、`y`） | 各表の `x`、`y` |
+| `TargetKind` | enum | 人か物か。`PERSON`、`OBJECT` | `target.kind` |
+| `Target` | record | 人・物。現れる条件、歩く道、呼び方も持つ | `target`、`target_route`、`call_name` |
+| `Dialogue` | record（`Prioritized` を実装） | 会話。セリフと結果も持つ | `dialogue`、`dialogue_line`、`dialogue_effect` |
+| `DialogueLine` | record | セリフ 1 つ | `dialogue_line` |
+| `DialogueEffect` | sealed interface | 会話の結果。`SetFlag`、`Ending` の 2 種類 | `dialogue_effect` |
+| `LocationExit` | record | 出入口 | `location_exit` |
+| `Flag` | record | フラグ。メモの文と順番も持つ | `flag` |
+| `Phase` | enum | 時間帯の種類。`MORNING`、`NOON`、`EVENING` | `time_phase.phase` |
+| `TimePhase` | record（`Prioritized` を実装） | 時間帯になる条件 | `time_phase` |
+| `Story` | クラス | 物語のデータ全部。探すためのメソッドを持つ | |
+| `StoryLoader` | クラス（Spring の部品） | DB から読み、`Story` を作る | 12 個すべて |
+| `StoryConfig` | クラス（Spring の設定） | 起動時に `StoryLoader` で `Story` を 1 つ作り、ほかの部品に渡せるようにする | |
+
+名前の付け方:
+- 表の `location_exit` は、Java では `LocationExit` にする。`Exit` だけだと、Java の `System.exit` などと紛らわしいため（表の名前で予約語を避けたのと同じ考え方）。
+- 条件の組の番号（`condition_set_id`）は Java には持ち込まない。読み込むときに `ConditionSet` に変えてしまい、番号は DB の中だけの都合にする。
+- `call_name` と `target_route` は、独立したクラスにせず `Target` の中に持つ。どちらも人ごとの情報で、人を通してしか使わないため。
+
+### 3.3 record の形
+
+```java
+public record Location(String key, String name, String mapFile, boolean outdoor) { }
+
+public record Position(int x, int y) { }
+
+public record Target(String key, String locationKey, TargetKind kind, String name,
+        String sprite,                     // 絵がない物は null
+        Position position, ConditionSet appearCondition,
+        List<Position> route,              // 歩かない人は空のリスト
+        Map<Gender, String> callNames) { } // 表にない人は空のマップ
+
+public record Dialogue(String key, String targetKey, int priority, ConditionSet conditionSet,
+        List<DialogueLine> lines, List<DialogueEffect> effects) implements Prioritized { }
+
+public record DialogueLine(String speaker /* 地の文は null */, String body) { }
+
+public sealed interface DialogueEffect {
+    record SetFlag(String flagKey) implements DialogueEffect { }
+    record Ending() implements DialogueEffect { }
+}
+
+public record LocationExit(String key, String locationKey, Position position,
+        String toLocationKey, Position toPosition, ConditionSet passCondition,
+        String blockedMessage /* null なら決まった断りの文（モジュール 5） */) { }
+
+public record Flag(String key, String description,
+        String memo /* メモに出さないなら null */, Integer memoOrder) { }
+
+public record TimePhase(Phase phase, int priority, ConditionSet conditionSet) implements Prioritized { }
+```
+
+| 決まり | 理由 |
+|---|---|
+| リストとマップは、受け取ったときに `List.copyOf` / `Map.copyOf` で写し取る | あとから変わらないようにする（モジュール 1 と同じ）。変わらないオブジェクトは、たくさんの API が同時に読んでも壊れない |
+| 条件の組の指定がないものは `ConditionSet.ALWAYS` にする | 使う側が `null` を気にしなくて済む（1.6） |
+| DB で空を許す文字列（`sprite`、`speaker`、`memo`、`blockedMessage`）は `null` で持つ | 下の「設計の判断」 |
+| セリフ、結果、歩く道は、DB の `seq` の順に並べる | 順番に意味があるため。会話の一覧は順番に頼らない（`PrioritySelector` が並び順に左右されないため） |
+
+**設計の判断: 空でもよい項目を `Optional` にしない理由**
+
+`Optional` は「メソッドの戻り値で、ないかもしれないこと」を表すために作られたもので、record の項目や引数に使うことは勧められていない（Java の設計者もそう説明している）。そこで次のようにする。
+
+- record の項目では `null` を許し、コメントで「空なら null」と書く。
+- 「探して、ないかもしれない」メソッド（`Story.location(key)` など）の戻り値は `Optional` にする。
+
+**`DialogueEffect` を sealed interface にした理由**: `Condition`（1.5）と同じ考え方。結果の種類はこの 2 つだけと決め、会話を進める処理（モジュール 5）で `switch` を書いたとき、扱い忘れをコンパイラが見つけられるようにする。
+
+### 3.4 `Story`
+
+```java
+public final class Story {
+    public Story(List<Location> locations, List<Target> targets, List<Dialogue> dialogues,
+            List<LocationExit> exits, List<Flag> flags, List<TimePhase> timePhases) { ... }
+
+    public Optional<Location> location(String locationKey) { ... }
+    public Optional<Target> target(String targetKey) { ... }
+    public List<Target> targetsAt(String locationKey) { ... }
+    public List<Dialogue> dialoguesOf(String targetKey) { ... }
+    public Optional<LocationExit> exit(String exitKey) { ... }
+    public List<LocationExit> exitsAt(String locationKey) { ... }
+    public List<TimePhase> timePhases() { ... }
+    public boolean hasFlag(String flagKey) { ... }
+    public List<String> memos(Set<String> flagKeys) { ... }
+}
+```
+
+| メソッド | 使うところ | 決まり |
+|---|---|---|
+| `location`、`target`、`exit` | 場面を作る、送られたキーを確かめる（基本設計 3.5） | ないキーなら `Optional.empty()` |
+| `targetsAt`、`exitsAt`、`dialoguesOf` | 場面を作る、話す | ないキーなら空のリスト（エラーにしない） |
+| `timePhases` | 時間帯を選ぶ | |
+| `hasFlag` | プレイヤーのフラグが物語にあるかを確かめる（モジュール 4） | |
+| `memos` | 手がかりの一覧（F-21） | 渡したフラグのうちメモのあるものの文を、`memo_order` の順に返す |
+
+- 作るときに、キーから探すためのマップ（`Map<String, Location>` など）と、場所・相手ごとの一覧のマップを、一度だけ作っておく。API のたびに全部を順に探さないため。
+- 同じキーが 2 つあれば、作るときに `IllegalArgumentException`（DB の主キーで防いでいるが、手で作ったときのため）。
+
+### 3.5 `StoryLoader` と `StoryConfig`
+
+```java
+@Component
+public class StoryLoader {
+    public StoryLoader(JdbcClient jdbc) { ... }
+    public Story load() { ... }
+}
+
+@Configuration
+public class StoryConfig {
+    @Bean
+    public Story story(StoryLoader loader) { return loader.load(); }
+}
+```
+
+**読み込みの流れ**
+
+1. `condition_item` を全部読み、`condition_set_id` ごとに `seq` の順でまとめ、`Condition.fromDb`（1.5）で条件にする。`Map<Integer, ConditionSet>` ができる。
+2. `target_route`、`call_name`、`dialogue_line`、`dialogue_effect` を全部読み、それぞれ人・会話ごとにまとめる。
+3. `location`、`target`、`dialogue`、`location_exit`、`flag`、`time_phase` を読み、1・2 で作ったものと組み合わせて record にする。
+4. `Story` を作る。
+
+表ごとに 1 回ずつ、全部で 12 回問い合わせる。起動時に 1 回だけなので、回数は気にしない。
+
+**起動時に 1 回だけ読む仕組み**: `@Bean` を付けたメソッドが返したものを、Spring は起動時に 1 つだけ作り、ほかの部品が必要とするたびに同じものを渡す（シングルトン）。Spring Boot は、DB を使う部品より先に Flyway を動かすので、読み込むときには表とデータがそろっている。
+
+**データの間違い**: 条件の値がおかしい、知らない結果の種類がある、などは、ここで例外になり、**アプリが起動しない**（1.5 と同じ「間違いは起動時に見つける」）。ほとんどの間違いは DB の制約（2.3）とモジュール 2 のテストで先に止まるので、ここは最後の砦になる。
+
+**物語のデータが変わったとき**: 物語を直すのは、アプリを置き直すときだけ（基本設計 2.6）。置き直すとアプリが起動し直し、読み込みも行われるので、動いている途中で読み直す仕組みは作らない。
+
+**設計の判断: Spring のキャッシュの仕組みを使わない理由**
+
+| 案 | 内容 | 採否 |
+|---|---|---|
+| A. 起動時に全部読んで `@Bean` にする | 上のとおり | 採用 |
+| B. Spring のキャッシュ（`@Cacheable`）で、初めて使ったときに読んで覚える | 読み込みは自然に遅らせられる | 不採用 |
+
+B は、最初に遊んだ人だけ遅くなり、データの間違いも遊んでいる途中まで分からない。A なら、間違いは起動時に分かり、遊ぶ人はいつも同じ速さになる。
+
+### 3.6 テストの一覧
+
+**`StoryTest`**（DB を使わない。手で作った record で確かめる）
+
+| No. | 確かめること | 期待 |
+|---|---|---|
+| 1 | `location` にあるキー / ないキー | 中身あり / `Optional.empty()` |
+| 2 | `targetsAt`、`exitsAt`、`dialoguesOf` にないキー | 空のリスト |
+| 3 | `memos` に、メモのあるフラグ 2 つ（順番 2、1）とメモのないフラグ 1 つ | 順番 1、2 の文の 2 つ |
+| 4 | 同じキーの場所を 2 つ渡して作る | `IllegalArgumentException` |
+| 5 | 作ったあとで、渡したリストを書き換える | `Story` の中身は変わらない |
+
+**`StoryLoaderTest`**（Testcontainers の DB に、モジュール 2 の物語のデータが入った状態で確かめる）
+
+| No. | 確かめること | 期待 |
+|---|---|---|
+| 1 | Spring が起動時に作った `Story` を受け取れる | 受け取れる（`@Autowired`） |
+| 2 | `location("home")` | 名前「主人公の家」、`home.json`、屋内 |
+| 3 | `targetsAt("school")` | 親友、担任、K の席の 3 つ |
+| 4 | 担任 | 現れる条件が `FlagOn("talked_to_friend")`。歩く道が 4→5→6→5 の順。呼び方が男子「くん」、女子「さん」 |
+| 5 | 黒電話の最初の会話 | セリフ 3 つが `seq` の順、話す人はすべて `null`。結果は `SetFlag("decided_to_search")` |
+| 6 | 母の条件のない会話 | 条件が `ConditionSet.ALWAYS` |
+| 7 | `exitsAt("home")` | `home_to_school` の 1 つ。通れる条件と断りの文が入っている |
+| 8 | `memos` に、3 つのフラグ全部 / 何もなし | 「K を探そう。まずは高校へ」「K は写真屋に何か預けていたらしい」の順 / 空 |
+| 9 | **モジュール 1 とつなぐ**: K の席の会話を `PrioritySelector` で選ぶ（男子 / 女子） | 「北見 かれんの席だ…」/「北川 恒一の席だ…」 |
+| 10 | **モジュール 1 とつなぐ**: 黒電話（フラグなし / `decided_to_search` あり）、母（1 周目 / 2 周目） | 最初の会話 / かけたあと、条件なし / 2 周目の会話 |
+| 11 | **モジュール 1 とつなぐ**: 時間帯（フラグなし / `heard_photo_shop` あり） | `MORNING` / `NOON` |
+
+No. 9〜11 は、モジュール 1 の `PrioritySelectorTest` No. 7（写真屋の主人の例）と同じ確かめ方を、DB から読んだ本物のデータで行うもの。DB の行が正しく `ConditionSet` に変わっていなければ、ここで失敗する。
+
+### 3.7 このモジュールで作らないもの
+
+- セリフの `{名前}`、`{呼び方}` の置き換え、呼び方の表にない人の決まった呼び方（モジュール 5）
+- 場面の JSON の形への変換（モジュール 5）
+- プレイヤーのフラグが物語にあるかの確かめそのもの（モジュール 4。ここでは `hasFlag` だけを用意する）
