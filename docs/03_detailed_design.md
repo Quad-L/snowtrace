@@ -809,6 +809,14 @@ ID の形でない値は「Cookie がない」のと同じに扱う。書き換�
 
 **手動の確認**: 実際のブラウザで `http://localhost:8080` を開き、`Secure` の Cookie が保存されて、次の通信で送られるか（4.7）。手順は、実装が終わったときに示す。
 
+| 確かめたこと | 結果（2026-12-31、Chrome / Edge、利用者が確認） |
+|---|---|
+| コンソールから `POST /api/players` を送る | 201 |
+| 保存された Cookie `snowtrace_player` の属性 | HttpOnly、Secure、SameSite=Lax、パス /api。4.7 の表のとおり |
+| 続けて `GET /api/players/me` を送る | 200（Cookie が送り返された） |
+
+**合格。** `http://localhost` でも `Secure` の Cookie が保存され、送り返されることを確かめた（4.7 の判断のとおり）。
+
 ### 4.10 このモジュールで作らないもの
 
 - 場面を返すこと、401 を返すこと、話す・移るときの保存（モジュール 5）
