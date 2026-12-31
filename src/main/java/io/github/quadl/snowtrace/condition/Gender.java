@@ -12,6 +12,11 @@ public enum Gender {
 		this.dbValue = dbValue;
 	}
 
+	/** DB に書く値。 */
+	public String dbValue() {
+		return dbValue;
+	}
+
 	/** DB の値から定数を作る。知らない値なら例外を投げる。 */
 	public static Gender fromDbValue(String value) {
 		for (Gender gender : values()) {
