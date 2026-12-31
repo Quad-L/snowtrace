@@ -318,7 +318,7 @@ Flyway のファイルの分け方:
 
 ### 3.1 プレイヤーの見分け方
 
-- 匿名 ID は Cookie に入れる。`HttpOnly`（JavaScript から読めない）、`SameSite=Lax`（別のサイトからの送信に付かない）、公開時は `Secure`（暗号化した通信でだけ送る）を付ける。
+- 匿名 ID は Cookie に入れる。`HttpOnly`（JavaScript から読めない）、`SameSite=Lax`（別のサイトからの送信に付かない）、`Secure`（暗号化した通信でだけ送る。開発中の `localhost` は例外として認められる）を付ける。
 - 画面の JavaScript は ID を扱わない。悪いスクリプトが入り込んでも ID を盗めないようにするため。
 - 不採用: localStorage に入れて毎回ヘッダーで送る方法（JavaScript から読めるので、盗まれるおそれがある）。
 
